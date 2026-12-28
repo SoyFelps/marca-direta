@@ -6,7 +6,7 @@ set search_path = public, extensions
 as $function$
 begin
   perform net.http_post(
-    url := 'https://api.manus.im/api/webhook/triggers/2ba1bbf6-24fd-4f25-bc01-6b003238bd56',
+    url := 'https://api.manus.im/api/webhook/triggers/REMOVIDO-ver-vault',
     headers := jsonb_build_object('Content-Type', 'application/json'),
     body := jsonb_build_object(
       'type', 'INSERT',

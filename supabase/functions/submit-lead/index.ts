@@ -5,8 +5,6 @@ const ALLOWED_ORIGINS = new Set([
   "https://www.marcadireta.com.br",
 ]);
 
-const GOOGLE_FORM_URL =
-  "https://docs.google.com/forms/d/e/1FAIpQLSdyERrdkY4xWKUwrcwKsq9qpMzHYnTvuh_88bVoHJVtSL3lSA/formResponse";
 const TURNSTILE_VERIFY_URL =
   "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
@@ -23,6 +21,7 @@ const json = (body: unknown, status = 200, origin?: string) =>
   });
 
 type LeadInput = {
+  code?: unknown;
   company_name?: unknown;
   industry?: unknown;
   contact_name?: unknown;
@@ -37,6 +36,16 @@ type LeadInput = {
 
 const text = (value: unknown, maxLength: number) =>
   typeof value === "string" ? value.trim().slice(0, maxLength) : "";
+
+// Código curto que vai na mensagem do WhatsApp e liga a conversa ao lead. Sem 0/O, 1/I/L.
+// O site já envia o seu; aqui só é criado se faltar.
+const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+const CODE_FORMAT = /^MD-[2-9A-HJKMNP-Z]{5}$/;
+const createCode = () =>
+  "MD-" + Array.from(
+    crypto.getRandomValues(new Uint32Array(5)),
+    (value) => CODE_ALPHABET[value % CODE_ALPHABET.length],
+  ).join("");
 
 const getSecretKey = () => {
   const secretKeys = Deno.env.get("SUPABASE_SECRET_KEYS");
@@ -131,6 +140,9 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Submission is not configured" }, 500, responseOrigin);
   }
 
+  // O banco avisa o Telegram, aciona o Manus e dispara a consulta rápida ao INPI (triggers em leads).
+  const sentCode = text(input.code, 20);
+  const code = CODE_FORMAT.test(sentCode) ? sentCode : createCode();
   const supabaseResponse = await fetch(`${supabaseUrl}/rest/v1/leads`, {
     method: "POST",
     headers: {
@@ -138,51 +150,16 @@ Deno.serve(async (req: Request) => {
       "Content-Type": "application/json",
       Prefer: "return=minimal",
     },
-    body: JSON.stringify(lead),
+    body: JSON.stringify({ ...lead, code }),
   });
+
+  // 409: o site repetiu um envio que já tinha sido gravado
+  if (supabaseResponse.status === 409) return json({ ok: true, code }, 200, responseOrigin);
 
   if (!supabaseResponse.ok) {
     console.error("Supabase lead insert failed", supabaseResponse.status);
     return json({ error: "Could not save submission" }, 502, responseOrigin);
   }
 
-  const googleFormBody = new URLSearchParams({
-    "entry.1409856353": lead.company_name,
-    "entry.1676182226": lead.industry,
-    "entry.553468063": lead.contact_name,
-    "entry.1394606880": lead.whatsapp,
-    "entry.1646529745": lead.email,
-  });
-
-  let googleResponse: Response | null = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      googleResponse = await fetch(GOOGLE_FORM_URL, {
-        method: "POST",
-        redirect: "follow",
-        headers: {
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Content-Type": "application/x-www-form-urlencoded",
-          Origin: "https://marcadireta.com.br",
-          Referer:
-            "https://docs.google.com/forms/d/e/1FAIpQLSdyERrdkY4xWKUwrcwKsq9qpMzHYnTvuh_88bVoHJVtSL3lSA/viewform?usp=dialog",
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/155.0.0.0 Safari/537.36",
-        },
-        body: googleFormBody,
-      });
-    } catch (error) {
-      console.error("Google Forms request error", error instanceof Error ? error.message : "unknown");
-    }
-
-    if (googleResponse?.ok) break;
-    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
-  }
-
-  if (!googleResponse?.ok) {
-    console.error("Google Forms submission failed", googleResponse?.status ?? "no response");
-    return json({ error: "Could not forward submission" }, 502, responseOrigin);
-  }
-
-  return json({ ok: true }, 200, responseOrigin);
+  return json({ ok: true, code }, 200, responseOrigin);
 });
