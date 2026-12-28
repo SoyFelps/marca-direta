@@ -341,7 +341,7 @@
       const texto = valor.value.replace(/[^\d.,]/g, '');
       // 1.188,00 e 1188.00 viram o mesmo número
       const preco = Number(texto.includes(',') ? texto.replace(/\./g, '').replace(',', '.') : texto.replace(/\.(?=\d{3}(\D|$))/g, ''));
-      if (fechou && (!texto || !(preco > 0) || preco > 1000000)) return erro('Informe o valor da venda, por exemplo 990,00.');
+      if (fechou && (!texto || !(preco >= 0) || preco > 1000000)) return erro('Informe o valor da venda, por exemplo 990,00. Se foi grátis, digite 0.');
       if (fechou && (!data.value || data.value < '2026-01-01' || data.value > hoje())) return erro('Informe a data da venda, até hoje.');
       salvar.disabled = true;
       const novo = { resultado: resultado.value, valor: fechou ? preco : null, data_resultado: fechou ? data.value : null };
