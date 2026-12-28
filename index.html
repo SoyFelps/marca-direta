@@ -1638,7 +1638,7 @@
 
       <div class="contact-body">
 
-        <div class="form-shell reveal" id="formulario">
+        <div class="form-shell reveal" id="formulario" data-clarity-mask="true">
 
         <div class="form-title"><h3 id="formTitle">Qual o nome da marca que você quer registrar?</h3></div>
 
@@ -2159,7 +2159,10 @@
         leadQueue = leadQueue.filter(item => item.code !== lead.code);
         saveQueue();
         leadFailures = 0;
-        if(saved) gtag_report_conversion();
+        if(saved){
+          gtag_report_conversion();
+          if(window.mdTrack) mdTrack('lead_saved');
+        }
       }).catch(error => {
         console.warn('[lead-submit] Vai tentar de novo:', error);
         leadFailures += 1;
@@ -2306,6 +2309,7 @@
         if(nextStep){
           nextStep.hidden = false;
           updateFormTitle(stepNum + 1);
+          if(window.mdTrack) mdTrack('form_step', String(stepNum + 1));
           const nextInput = nextStep.querySelector('input');
           if(nextInput) setTimeout(() => nextInput.focus(), 60);
         }
@@ -2349,6 +2353,8 @@
       }
 
       mdSubmitting = true;
+      if(window.mdTrack) mdTrack('form_submit');
+      window.mdLeadSent = true;
       const lead = { ...collectLead(), code: createLeadCode() };
       const url = whatsAppUrl(lead);
       leadQueue.push(lead);
@@ -2368,7 +2374,15 @@
         }, 100);
       }
 
-      document.querySelectorAll('#mdWhatsLink, .wa-float').forEach(link => { link.href = url; });
+      // O endereço com nome e marca não vai para o link: as ferramentas de medição leem os links da página
+      document.querySelectorAll('#mdWhatsLink, .wa-float').forEach(link => {
+        link.addEventListener('click', e => {
+          e.preventDefault();
+          const again = window.open(url, '_blank');
+          if(again) again.opener = null;
+          else window.location.href = url;
+        });
+      });
       if(formTitle) formTitle.style.display = 'none';
       mdForm.classList.add('hide');
       formAnswered.style.display = 'none';
