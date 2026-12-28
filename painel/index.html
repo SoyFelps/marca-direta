@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- Página interna: sem Analytics, Clarity ou Ads, porque mostra dados pessoais de leads -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://xsnubphqakjyhoaeoufc.supabase.co; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Painel | Marca Direta</title>
+<link rel="icon" type="image/svg+xml" href="/assets/mark.svg">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{ --teal:#1B7A7A; --teal-soft:#DCEBE8; --ink:#0E2B28; --ink-soft:#3E5E5A; --bg:#F5F8F5; --white:#fff; --line:rgba(14,43,40,.14); --bad:#A83232; color-scheme:light; }
+  *{ box-sizing:border-box; }
+  [hidden]{ display:none !important; }
+  body{ margin:0; background:var(--bg); color:var(--ink); font:400 15px/1.5 Inter, system-ui, sans-serif; }
+  h1,h2{ font-family:'Space Grotesk', Inter, sans-serif; margin:0; line-height:1.25; }
+  h1{ font-size:1.5rem; } h2{ font-size:1.05rem; }
+  p{ margin:0; } .soft{ color:var(--ink-soft); font-size:.87rem; }
+  button,input,select{ font:inherit; color:inherit; }
+  button{ cursor:pointer; } button:disabled{ opacity:.45; cursor:default; }
+  :focus-visible{ outline:2px solid var(--teal); outline-offset:2px; }
+  .btn{ background:var(--ink); color:#fff; border:0; border-radius:10px; padding:11px 18px; font-weight:600; }
+  .ghost{ background:var(--white); border:1px solid var(--line); border-radius:10px; padding:8px 14px; font-weight:500; }
+  input,select{ background:var(--white); border:1px solid rgba(14,43,40,.35); border-radius:10px; padding:9px 11px; width:100%; min-width:0; font-size:16px; font-weight:400; color:var(--ink); }
+  label{ display:grid; gap:4px; font-size:.82rem; font-weight:600; color:var(--ink-soft); }
+  .erro{ color:var(--bad); font-weight:500; font-size:.9rem; }
+
+  .entrada{ min-height:100vh; display:grid; place-items:center; padding:20px; }
+  .entrada form{ background:var(--white); border:1px solid var(--line); border-radius:18px; padding:28px; width:min(400px,100%); display:grid; gap:16px; }
+  .entrada img.logo{ height:32px; justify-self:start; }
+  .qr{ width:200px; height:200px; justify-self:center; }
+  .segredo{ font-family:ui-monospace, Consolas, monospace; font-size:.85rem; overflow-wrap:anywhere; background:var(--bg); padding:8px 10px; border-radius:8px; }
+  #cadastro{ display:grid; gap:10px; }
+  #codigo{ font-size:1.4rem; letter-spacing:.3em; text-align:center; }
+
+  .topo{ background:var(--white); border-bottom:1px solid var(--line); }
+  .topo div{ max-width:1180px; margin:auto; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .topo img{ height:28px; display:block; }
+  main{ max-width:1180px; margin:auto; padding:24px 20px 60px; display:grid; gap:16px; }
+  main.carregando{ opacity:.55; }
+  .filtros{ display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
+  .abas{ display:flex; background:var(--white); border:1px solid var(--line); border-radius:12px; padding:3px; }
+  .abas button{ background:none; border:0; border-radius:9px; padding:8px 14px; font-weight:600; color:var(--ink-soft); }
+  .abas button[aria-pressed=true]{ background:var(--ink); color:#fff; }
+  .navega{ display:flex; align-items:center; gap:8px; }
+  .navega .ghost{ padding:7px 13px; } #rotulo{ font-weight:600; }
+  .card{ background:var(--white); border:1px solid var(--line); border-radius:16px; padding:18px; min-width:0; }
+  .kpis{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+  .kpi b{ display:block; font-size:1.9rem; line-height:1.25; font-weight:600; }
+  .dois{ display:grid; grid-template-columns:1fr 1fr; gap:16px; } .tres{ display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+  .card > h2 + .soft{ margin-top:2px; }
+
+  .plot{ position:relative; height:170px; margin:26px 0 0 30px; border-bottom:1px solid rgba(14,43,40,.35); }
+  .grade{ position:absolute; left:0; right:0; border-top:1px solid rgba(14,43,40,.1); }
+  .grade span{ position:absolute; right:100%; top:-.75em; padding-right:8px; font-size:.74rem; color:var(--ink-soft); font-variant-numeric:tabular-nums; }
+  .colunas{ position:absolute; inset:0; display:flex; }
+  .col{ flex:1; min-width:0; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; padding:0 1px; }
+  .col i{ display:block; flex-shrink:0; width:100%; max-width:24px; background:var(--teal); border-radius:4px 4px 0 0; }
+  .col:hover i{ background:var(--ink); } .col small{ font-size:.76rem; font-weight:600; white-space:nowrap; }
+  .eixo{ display:flex; margin:5px 0 0 30px; font-size:.74rem; color:var(--ink-soft); } .eixo span{ flex:1; min-width:0; display:flex; justify-content:center; white-space:nowrap; }
+  #dica{ position:fixed; z-index:9; pointer-events:none; background:var(--ink); color:#fff; border-radius:8px; padding:6px 10px; font-size:.82rem; }
+  details{ margin-top:12px; font-size:.85rem; } summary{ cursor:pointer; color:var(--ink-soft); }
+  table{ border-collapse:collapse; width:100%; margin-top:8px; font-variant-numeric:tabular-nums; } th,td{ text-align:right; padding:4px 6px; border-bottom:1px solid var(--line); } th:first-child,td:first-child{ text-align:left; } th{ font-weight:600; color:var(--ink-soft); }
+
+  .barras{ display:grid; gap:10px; margin-top:14px; }
+  .barra .txt{ display:flex; justify-content:space-between; gap:10px; font-size:.9rem; } .barra .txt b{ font-weight:600; white-space:nowrap; } .barra .txt b span{ font-weight:400; color:var(--ink-soft); }
+  .trilho{ height:8px; border-radius:4px; background:var(--teal-soft); margin-top:3px; } .trilho i{ display:block; height:100%; background:var(--teal); border-radius:0 4px 4px 0; }
+
+  .lista-topo{ display:flex; flex-wrap:wrap; gap:12px; align-items:end; justify-content:space-between; margin-bottom:6px; }
+  .lista-topo .campos{ display:flex; gap:10px; flex-wrap:wrap; } .lista-topo label{ width:200px; }
+  .lead{ border-top:1px solid var(--line); padding:14px 0; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(0,2.3fr); gap:8px 18px; align-items:start; }
+  .lead strong{ overflow-wrap:anywhere; } .lead .soft{ overflow-wrap:anywhere; } .lead a{ color:var(--teal); font-weight:600; }
+  .lead form{ display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,.8fr) 150px auto; gap:8px; align-items:end; } .lead form .btn{ padding:10px 14px; } .lead form .aviso{ grid-column:1/-1; font-size:.85rem; }
+  .lead form .aviso:empty{ display:none; }
+
+  @media (max-width:900px){ .kpis{ grid-template-columns:1fr 1fr; } .dois,.tres{ grid-template-columns:1fr; } .lead{ grid-template-columns:1fr 1fr; } .lead form{ grid-column:1/-1; } }
+  @media (max-width:560px){ main{ padding:16px 14px 50px; } .card{ padding:15px; } .kpi b{ font-size:1.5rem; } .abas{ width:100%; } .abas button{ flex:1; padding:9px 4px; } .navega{ width:100%; justify-content:space-between; } .lead{ grid-template-columns:1fr; } .lead form{ grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .lead form label:first-child,.lead form .btn{ grid-column:1/-1; } .lista-topo .campos,.lista-topo label{ width:100%; } }
+</style>
+<script src="/painel/painel.js" defer></script>
+</head>
+<body>
+<noscript>O painel precisa de JavaScript.</noscript>
+
+<div class="entrada" id="entrada" hidden>
+  <form id="form-login" hidden>
+    <img class="logo" src="/assets/logo_dark.png" alt="Marca Direta">
+    <h1>Entrar no painel</h1>
+    <label>E-mail<input id="email" type="email" autocomplete="username" required></label>
+    <label>Senha<input id="senha" type="password" autocomplete="current-password" required></label>
+    <p class="erro" role="alert"></p>
+    <button class="btn">Continuar</button>
+  </form>
+  <form id="form-codigo" hidden>
+    <img class="logo" src="/assets/logo_dark.png" alt="Marca Direta">
+    <h1 id="titulo-codigo"></h1>
+    <p class="soft" id="texto-codigo"></p>
+    <div id="cadastro" hidden>
+      <img class="qr" id="qr" alt="QR code para o aplicativo autenticador">
+      <p class="soft">Se não conseguir ler, digite esta chave no aplicativo:</p>
+      <div class="segredo" id="segredo"></div>
+    </div>
+    <label>Código de 6 dígitos<input id="codigo" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+    <p class="erro" role="alert"></p>
+    <button class="btn">Entrar</button>
+    <button class="ghost" type="button" data-sair>Voltar</button>
+  </form>
+</div>
+
+<div id="painel" hidden>
+  <header class="topo"><div><img src="/assets/logo_dark.png" alt="Marca Direta"><button class="ghost" type="button" data-sair>Sair</button></div></header>
+  <main id="conteudo">
+    <h1>Visão geral</h1>
+    <div class="filtros">
+      <div class="abas" role="group" aria-label="Período">
+        <button type="button" data-periodo="semana">Semana</button><button type="button" data-periodo="mes">Mês</button><button type="button" data-periodo="tudo">Todo o tempo</button>
+      </div>
+      <div class="navega">
+        <button class="ghost" type="button" id="antes" aria-label="Período anterior">‹</button>
+        <span id="rotulo" aria-live="polite"></span>
+        <button class="ghost" type="button" id="depois" aria-label="Próximo período">›</button>
+      </div>
+    </div>
+    <p class="erro" id="erro-geral" role="alert"></p>
+    <section class="kpis" id="kpis"></section>
+    <section class="dois"><div class="card" id="graf-leads"></div><div class="card" id="graf-visitas"></div></section>
+    <section class="dois"><div class="card" id="funil"></div><div class="card" id="visitas-perfil"></div></section>
+    <section class="tres" id="perfil"></section>
+    <p class="soft">Acima, as vendas são dos leads que chegaram neste período. Nos números do topo, elas contam pela data da venda.</p>
+    <section class="card">
+      <div class="lista-topo">
+        <div><h2>Leads do período</h2><p class="soft" id="contagem"></p></div>
+        <div class="campos"><label>Resultado<select id="filtro"></select></label><label>Buscar<input id="busca" type="search" placeholder="Marca, nome ou código"></label></div>
+      </div>
+      <div id="leads"></div>
+    </section>
+  </main>
+</div>
+<div id="dica" hidden></div>
+</body>
+</html>
