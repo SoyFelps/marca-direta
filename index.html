@@ -60,7 +60,7 @@
   // Fica true só quando a verificação de segurança pede um clique da pessoa
   window.mdNeedsCheck = false;
   function mdCheckShown(){ window.mdNeedsCheck = true; }
-  function mdCheckDone(){ window.mdNeedsCheck = false; }
+  function mdCheckDone(){ window.mdNeedsCheck = false; if(window.mdFlushLeads) window.mdFlushLeads(); }
 </script>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 
@@ -748,7 +748,7 @@
     gap:14px 16px;
   }
   .form-step.contact-details-step .submit-row{ grid-column:auto; margin-top:0; }
-  .form-step.contact-details-step .cf-turnstile{ grid-column:1 / -1; justify-self:center; width:100%; max-width:300px; }
+  .cf-turnstile{ width:100%; max-width:300px; margin:0 auto; }
   .form-step.contact-details-step .form-foot-note{ grid-column:1 / -1; }
 
   .field{ display:flex; flex-direction:column; gap:10px; text-align:left; }
@@ -1704,11 +1704,13 @@
             <div class="submit-row">
               <button type="submit" class="btn btn-primary btn-block" id="mdSubmitBtn">Enviar para análise</button>
             </div>
-            <div class="cf-turnstile" data-sitekey="0x4AAAAAAFfK0rxj5C3G66S4" data-theme="light" data-size="flexible" data-appearance="interaction-only" data-before-interactive-callback="mdCheckShown" data-callback="mdCheckDone"></div>
             <p class="form-foot-note">Ao enviar, você concorda com a <a href="privacidade/" target="_blank" rel="noopener">política de privacidade</a> e em ser contatado pelo WhatsApp ou e-mail.</p>
           </div>
 
         </form>
+
+        <!-- Fora do formulário de propósito: ele some no envio, e a verificação precisa continuar visível para terminar -->
+        <div class="cf-turnstile" data-sitekey="0x4AAAAAAFfK0rxj5C3G66S4" data-theme="light" data-size="flexible" data-appearance="interaction-only" data-before-interactive-callback="mdCheckShown" data-callback="mdCheckDone"></div>
 
         <div class="form-success" id="mdSuccess">
           <h3>Continue pelo WhatsApp</h3>
@@ -2111,38 +2113,66 @@
       return 'https://wa.me/5531998984257?text=' + encodeURIComponent(message);
     }
 
-    // A verificação de segurança costuma já estar pronta; se não estiver, espera por ela em segundo plano.
-    function getTurnstileToken(){
-      const read = () => {
-        const input = mdForm.querySelector('input[name="cf-turnstile-response"]');
-        return input ? input.value : '';
-      };
-      return new Promise((resolve, reject) => {
-        const started = Date.now();
-        const timer = setInterval(() => {
-          if(read()){ clearInterval(timer); resolve(read()); }
-          else if(Date.now() - started > 20000){ clearInterval(timer); reject(new Error('Turnstile sem resposta')); }
-        }, 200);
-      });
+    // Fila de envio: o lead só sai dela depois de salvo no servidor. Fica no sessionStorage para
+    // sobreviver se a aba for recarregada ou trocada pelo WhatsApp antes de o envio terminar.
+    const QUEUE_KEY = 'mdLeadQueue';
+    let leadQueue = [];
+    try{ leadQueue = JSON.parse(sessionStorage.getItem(QUEUE_KEY)) || []; }catch(e){}
+    let leadSending = false;
+    let leadFailures = 0;
+    let leadNextTry = 0;
+    let usedToken = '';
+
+    function saveQueue(){
+      try{
+        if(leadQueue.length) sessionStorage.setItem(QUEUE_KEY, JSON.stringify(leadQueue));
+        else sessionStorage.removeItem(QUEUE_KEY);
+      }catch(e){}
     }
 
-    // Salva o lead em segundo plano. keepalive mantém o envio vivo se a pessoa sair da página;
+    // Cada verificação vale para um envio só
+    function readToken(){
+      const input = document.querySelector('input[name="cf-turnstile-response"]');
+      const token = input ? input.value : '';
+      return token === usedToken ? '' : token;
+    }
+
+    // Envia o primeiro lead da fila assim que houver verificação. Repetir é seguro: o servidor
+    // não grava duas vezes o mesmo código. keepalive mantém o envio vivo se a pessoa sair da página;
     // text/plain evita a consulta prévia de CORS, para o pedido sair de uma vez.
-    // Repetir é seguro: o servidor não grava duas vezes o mesmo código.
-    function sendLead(lead, turnstileToken, retry = true){
-      return fetch(LEAD_SUBMIT_URL, {
+    function flushLeads(){
+      const token = readToken();
+      if(!leadQueue.length || leadSending || !token || Date.now() < leadNextTry) return;
+      const lead = leadQueue[0];
+      leadSending = true;
+      usedToken = token;
+      fetch(LEAD_SUBMIT_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ ...lead, turnstile_token: turnstileToken }),
+        body: JSON.stringify({ ...lead, turnstile_token: token }),
         keepalive: true
       }).then(response => {
-        if(!response.ok) throw new Error('Lead submit HTTP ' + response.status);
-        gtag_report_conversion();
-      }, error => {
-        if(!retry) throw error;
-        return new Promise(resolve => setTimeout(resolve, 1500)).then(() => sendLead(lead, turnstileToken, false));
+        if(response.ok) return true;
+        if(response.status === 422) return false; // dados inválidos: repetir não resolve
+        throw new Error('Lead submit HTTP ' + response.status);
+      }).then(saved => {
+        leadQueue = leadQueue.filter(item => item.code !== lead.code);
+        saveQueue();
+        leadFailures = 0;
+        if(saved) gtag_report_conversion();
+      }).catch(error => {
+        console.warn('[lead-submit] Vai tentar de novo:', error);
+        leadFailures += 1;
+        leadNextTry = Date.now() + Math.min(60000, 1500 * 2 ** (leadFailures - 1));
+      }).then(() => {
+        leadSending = false;
+        if(window.turnstile) try{ window.turnstile.reset(); usedToken = ''; }catch(e){}
       });
     }
+    window.mdFlushLeads = flushLeads;
+    setInterval(flushLeads, 1000);
+    document.addEventListener('visibilitychange', flushLeads);
+    window.addEventListener('pageshow', flushLeads);
 
     const stepTitles = {
       1: 'Qual o nome da marca que você quer registrar?',
@@ -2289,9 +2319,7 @@
         return;
       }
 
-      const turnstileInput = mdForm.querySelector('input[name="cf-turnstile-response"]');
-      const turnstileToken = turnstileInput ? turnstileInput.value : '';
-      if(!turnstileToken && window.mdNeedsCheck){
+      if(!readToken() && window.mdNeedsCheck){
         alert('Marque a verificação de segurança para continuar.');
         return;
       }
@@ -2299,20 +2327,22 @@
       mdSubmitting = true;
       const lead = { ...collectLead(), code: createLeadCode() };
       const url = whatsAppUrl(lead);
-      // Com a verificação pronta, envia já neste clique, antes de a pessoa sair para o WhatsApp
-      const sending = (turnstileToken
-        ? sendLead(lead, turnstileToken)
-        : getTurnstileToken().then(token => sendLead(lead, token))
-      ).catch(error => {
-        // A conversa segue no WhatsApp com os dados na mensagem, então não interrompe a pessoa.
-        console.warn('[lead-submit] Não foi possível salvar o lead:', error);
-      });
+      leadQueue.push(lead);
+      saveQueue();
+      flushLeads(); // com a verificação pronta, o envio já sai neste clique
 
       // Precisa ser no próprio clique: depois de esperar o servidor, o navegador bloquearia a nova guia.
       const tab = window.open(url, '_blank');
       if(tab) tab.opener = null;
-      else Promise.race([sending, new Promise(resolve => setTimeout(resolve, 2500))])
-        .then(() => { window.location.href = url; });
+      else {
+        // Guia bloqueada: espera o envio por até 2,5 s e abre na mesma aba
+        const started = Date.now();
+        const timer = setInterval(() => {
+          if(leadQueue.length && Date.now() - started < 2500) return;
+          clearInterval(timer);
+          window.location.href = url;
+        }, 100);
+      }
 
       document.querySelectorAll('#mdWhatsLink, .wa-float').forEach(link => { link.href = url; });
       if(formTitle) formTitle.style.display = 'none';
