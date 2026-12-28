@@ -1,17 +1,27 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
+// Avisa no Telegram que chegou um lead. Do pedido, usa só o id: o conteúdo da mensagem vem
+// sempre do banco, porque a chave que chama esta função é pública.
+
 type Lead = {
+  code?: string | null;
   company_name?: string | null;
   industry?: string | null;
   contact_name?: string | null;
   whatsapp?: string | null;
 };
 
-type Payload = {
-  type?: string;
-  table?: string;
-  schema?: string;
-  record?: Lead | null;
+const getSecretKey = () => {
+  const secretKeys = Deno.env.get("SUPABASE_SECRET_KEYS");
+  if (secretKeys) {
+    try {
+      const parsed = JSON.parse(secretKeys);
+      if (typeof parsed.default === "string") return parsed.default;
+    } catch {
+      // Fall through to the legacy variable for older projects.
+    }
+  }
+  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 };
 
 const json = (body: unknown, status = 200) =>
@@ -25,8 +35,7 @@ const html = (value: unknown) =>
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/\"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+    .replace(/"/g, "&quot;");
 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -38,29 +47,33 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Telegram secrets are not configured" }, 500);
   }
 
-  let payload: Payload;
+  let id = "";
   try {
-    payload = await req.json();
+    const payload = await req.json();
+    id = String(payload?.record?.id ?? "");
   } catch {
     return json({ error: "Invalid JSON payload" }, 400);
   }
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "Lead id is required" }, 422);
 
-  if (
-    payload.type !== "INSERT" ||
-    payload.schema !== "public" ||
-    payload.table !== "leads" ||
-    !payload.record
-  ) {
-    return json({ ignored: true });
+  const leadResponse = await fetch(
+    `${Deno.env.get("SUPABASE_URL")}/rest/v1/leads?id=eq.${id}&select=*`,
+    { headers: { apikey: getSecretKey() } },
+  );
+  if (!leadResponse.ok) {
+    console.error("Lead lookup failed", leadResponse.status);
+    return json({ error: "Lead lookup failed" }, 502);
   }
+  const [lead] = await leadResponse.json() as Lead[];
+  if (!lead) return json({ error: "Lead not found" }, 404);
 
-  const lead = payload.record;
   const text = [
     "<b>Novo lead</b>",
     `Marca: ${html(lead.company_name)}`,
     `Ramo: ${html(lead.industry)}`,
     `Nome: ${html(lead.contact_name)}`,
     `Contato: ${html(lead.whatsapp)}`,
+    ...(lead.code ? [`Código: ${html(lead.code)}`] : []),
   ].join("\n");
 
   const response = await fetch(
@@ -83,8 +96,5 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Telegram API error" }, 502);
   }
 
-  return json({
-    ok: true,
-    telegram_message_id: result.result?.message_id ?? null,
-  });
+  return json({ ok: true });
 });
