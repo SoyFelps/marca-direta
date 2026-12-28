@@ -37,6 +37,12 @@ type LeadInput = {
 const text = (value: unknown, maxLength: number) =>
   typeof value === "string" ? value.trim().slice(0, maxLength) : "";
 
+// Marca, ramo e nome: mesma regra do site. Descarta emojis e outros símbolos.
+const plainText = (value: unknown, maxLength: number) => {
+  const cleaned = text(value, 1000).normalize("NFC").replace(/\s/g, " ").replace(/[^\p{L}\p{Nd} &'’.,\-+!?@%/()°]/gu, "");
+  return /[\p{L}\p{Nd}]/u.test(cleaned) ? text(cleaned, maxLength) : "";
+};
+
 // Código curto que vai na mensagem do WhatsApp e liga a conversa ao lead. Sem 0/O, 1/I/L.
 // O site já envia o seu; aqui só é criado se faltar.
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -112,9 +118,9 @@ Deno.serve(async (req: Request) => {
   }
 
   const lead = {
-    company_name: text(input.company_name, 120),
-    industry: text(input.industry, 120),
-    contact_name: text(input.contact_name, 120),
+    company_name: plainText(input.company_name, 120),
+    industry: plainText(input.industry, 120),
+    contact_name: plainText(input.contact_name, 120),
     whatsapp: text(input.whatsapp, 30),
     email: text(input.email, 254).toLowerCase(),
     source: text(input.source, 500) || "direct",

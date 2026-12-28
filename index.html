@@ -2205,8 +2205,32 @@
       });
     }
 
+    // Marca, ramo e nome: letras (com acento), números, espaço e a pontuação comum em marcas.
+    // Emojis e outros símbolos são descartados. O servidor aplica a mesma regra.
+    const NOT_ALLOWED = /[^\p{L}\p{Nd} &'’.,\-+!?@%/()°]/gu;
+    const cleanText = value => value.normalize('NFC').replace(/\s/g, ' ').replace(NOT_ALLOWED, '');
+    const textInputs = ['f-marca', 'f-ramo', 'f-nome'].map(id => document.getElementById(id));
+
+    function cleanInput(input){
+      const cleaned = cleanText(input.value);
+      if(cleaned === input.value) return;
+      const caret = cleanText(input.value.slice(0, input.selectionStart)).length;
+      input.value = cleaned;
+      if(document.activeElement === input) input.setSelectionRange(caret, caret);
+    }
+
+    textInputs.forEach(input => {
+      // Durante a composição (acentos, teclado do celular) espera terminar para não atrapalhar a digitação
+      input.addEventListener('input', e => { if(!e.isComposing) cleanInput(input); });
+      input.addEventListener('compositionend', () => cleanInput(input));
+    });
+
     function validateFields(container){
       let valid = true;
+      textInputs.forEach(input => {
+        cleanInput(input);
+        input.setCustomValidity(/[\p{L}\p{Nd}]/u.test(input.value) ? '' : 'Use letras ou números.');
+      });
       container.querySelectorAll('.field').forEach(field => {
         const input = field.querySelector('input');
         const ok = input.checkValidity();
