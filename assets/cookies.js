@@ -1,5 +1,6 @@
 /* Aviso de cookies (LGPD) da Marca Direta.
-   - Cookies de publicidade e medição (Google Ads) só são carregados depois que a pessoa aceita.
+   - Google Ads, Google Analytics e Microsoft Clarity só são carregados depois que a pessoa aceita.
+   - Para todos os visitantes há só um contador anônimo (mdTrack): sem cookie, sem IP e sem identificador.
    - A escolha fica salva neste navegador (localStorage) e pode ser alterada a qualquer momento
      pelo link "Preferências de cookies" no rodapé.
    O formulário de contato não depende de cookies e funciona em qualquer escolha. */
@@ -7,15 +8,19 @@
   'use strict';
   var KEY = 'md_cookie_consent';
   var ADS_ID = 'AW-18394751590';
+  var GA_ID = 'G-Q892GZMFGX'; // Google Analytics 4, formato G-XXXXXXXXXX (vazio = desligado)
+  var CLARITY_ID = '100a6arjcee'; // Microsoft Clarity (vazio = desligado)
+  var VERSION = 2;     // 2: aceite passou a incluir Analytics e Clarity
   var POLICY = '/privacidade/';
   var COUNTER_URL = 'https://xsnubphqakjyhoaeoufc.supabase.co/functions/v1/cookie-consent';
+  var TRACK_URL = 'https://xsnubphqakjyhoaeoufc.supabase.co/functions/v1/track';
 
   function load() {
     try { var v = JSON.parse(localStorage.getItem(KEY)); return v && typeof v.ads === 'boolean' ? v : null; }
     catch (e) { return null; }
   }
   function save(ads) {
-    try { localStorage.setItem(KEY, JSON.stringify({ ads: ads, v: 1, t: new Date().toISOString() })); } catch (e) {}
+    try { localStorage.setItem(KEY, JSON.stringify({ ads: ads, v: VERSION, t: new Date().toISOString() })); } catch (e) {}
   }
 
   // ---- gclid (identificador do clique em anúncio) ----
@@ -63,6 +68,77 @@
     window.gtag('js', new Date());
     window.gtag('config', ADS_ID);
   }
+
+  // ---- Google Analytics e Clarity: só com o aceite que já os menciona (versão 2) ----
+  var analyticsLoaded = false;
+  function enableAnalytics() {
+    if (analyticsLoaded) return;
+    analyticsLoaded = true;
+    if (GA_ID) window.gtag('config', GA_ID);
+    if (CLARITY_ID) {
+      window.clarity = window.clarity || function () { (window.clarity.q = window.clarity.q || []).push(arguments); };
+      window.clarity('consentv2', { ad_Storage: 'granted', analytics_Storage: 'granted' });
+      var s = document.createElement('script');
+      s.async = true;
+      s.src = 'https://www.clarity.ms/tag/' + CLARITY_ID;
+      document.head.appendChild(s);
+    }
+  }
+
+  // ---- Contador anônimo de uso ----
+  function device() {
+    var ua = navigator.userAgent;
+    return /iphone|ipad/i.test(ua) ? 'iphone' : /android/i.test(ua) ? 'android' : /windows|macintosh|linux|cros/i.test(ua) ? 'computador' : 'outro';
+  }
+  function source() {
+    if (window.mdGetGclid()) return 'anuncio google';
+    var host = '';
+    try { host = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) {}
+    if (!host) return 'direto';
+    if (host === location.hostname) return 'interno';
+    if (/(^|\.)google\./.test(host)) return 'busca google';
+    if (/instagram\.com$/.test(host)) return 'instagram';
+    if (/facebook\.com$/.test(host)) return 'facebook';
+    if (/(whatsapp\.com|wa\.me)$/.test(host)) return 'whatsapp';
+    return 'outro site';
+  }
+  function page() {
+    var path = location.pathname.replace(/index\.html$/, '').toLowerCase();
+    return path + (path === '/' && /^#(contato|formulario)$/.test(location.hash) ? '#contato' : '');
+  }
+  var GA_NAMES = { lead_saved: 'generate_lead' };
+  var counted = {};
+  window.mdTrack = function (event, detail) {
+    detail = detail || '';
+    // Cada ação conta uma vez por carregamento; páginas vistas sempre contam
+    var k = event + '|' + detail;
+    if (event !== 'page_view') { if (counted[k]) return; counted[k] = true; }
+    try {
+      fetch(TRACK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ event: event, detail: detail, page: page(), source: source(), device: device() }),
+        keepalive: true
+      }).catch(function () {});
+    } catch (e) {}
+    if (GA_ID && analyticsLoaded && event !== 'page_view') {
+      window.gtag('event', GA_NAMES[event] || event, { send_to: GA_ID, detail: detail });
+    }
+  };
+  function startTracking() {
+    var last = page();
+    window.mdTrack('page_view');
+    window.addEventListener('hashchange', function () {
+      if (page() !== last) { last = page(); window.mdTrack('page_view'); }
+    });
+    document.addEventListener('click', function (e) {
+      var t = e.target.closest ? e.target.closest('a[href*="wa.me/"], .video-facade') : null;
+      if (!t) return;
+      if (t.classList.contains('video-facade')) window.mdTrack('video_play');
+      else window.mdTrack('whatsapp_click', window.mdLeadSent ? 'pos-formulario' : t.classList.contains('wa-float') ? 'flutuante' : 'botao');
+    }, true);
+  }
+
   function clearAdsCookies() {
     var host = location.hostname, parts = host.split('.');
     var domains = ['', host, '.' + host];
@@ -70,7 +146,7 @@
     domains.push('.' + parts.slice(-2).join('.'));
     document.cookie.split(';').forEach(function (c) {
       var name = c.split('=')[0].trim();
-      if (/^(_ga|_gid|_gcl|_gac|_gat)/.test(name)) {
+      if (/^(_ga|_gid|_gcl|_gac|_gat|_clck|_clsk)/.test(name)) {
         domains.forEach(function (d) {
           document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/' + (d ? '; domain=' + d : '');
         });
@@ -92,12 +168,12 @@
 
   function apply(ads, hadAds) {
     save(ads);
-    if (ads) enableAds();
+    if (ads) { enableAds(); enableAnalytics(); }
     else {
       window.mdAdsConsent = false;
       try { localStorage.removeItem(GKEY); } catch (e) {}
       clearAdsCookies();
-      // Se já tinha aceitado antes, recarrega para o script do Google sair da página.
+      // Se já tinha aceitado antes, recarrega para os scripts de medição saírem da página.
       if (hadAds && adsLoaded) location.reload();
     }
   }
@@ -115,7 +191,7 @@
     document.head.appendChild(style);
 
     var bar = el('<div class="mdc-bar" role="region" aria-label="Aviso de cookies" hidden>' +
-      '<p class="mdc-text">Usamos cookies necessários para o site funcionar e, com a sua permissão, cookies de medição para saber se nossos anúncios funcionam. <a href="' + POLICY + '">Saiba mais</a></p>' +
+      '<p class="mdc-text">Usamos cookies necessários para o site funcionar e, com a sua permissão, cookies de medição para entender como o site é usado e se nossos anúncios funcionam. <a href="' + POLICY + '">Saiba mais</a></p>' +
       '<div class="mdc-actions">' +
         '<button type="button" class="mdc-btn" data-mdc="necessary">Somente necessários</button>' +
         '<button type="button" class="mdc-btn" data-mdc="all">Aceitar</button>' +
@@ -129,7 +205,7 @@
         '<h2 id="mdc-title">Preferências de cookies</h2>' +
         '<p>Escolha quais cookies você permite. Você pode mudar isso quando quiser. Veja os detalhes na <a href="' + POLICY + '">Política de Privacidade</a>.</p>' +
         '<div class="mdc-row"><div><strong>Necessários</strong><p>Fazem o site e a verificação de segurança do formulário funcionarem. Estão sempre ativos.</p></div><span class="mdc-fixed">Sempre ativos</span></div>' +
-        '<div class="mdc-row"><div><strong>Publicidade e medição</strong><p>Ajudam a saber se os anúncios do Google trouxeram contatos, para avaliarmos e melhorarmos as campanhas.</p></div>' +
+        '<div class="mdc-row"><div><strong>Publicidade e medição</strong><p>Mostram de onde vêm as visitas, como o site é usado e se os anúncios trouxeram contatos. Incluem a gravação da navegação, com os dados do formulário ocultos.</p></div>' +
           '<label class="mdc-switch"><input type="checkbox" id="mdc-ads" aria-label="Publicidade e medição"><span></span></label></div>' +
         '<div class="mdc-foot"><button type="button" class="mdc-btn" data-mdc="save">Salvar preferências</button></div>' +
       '</div>' +
@@ -175,9 +251,12 @@
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !modal.hidden) closePrefs(); });
 
+    startTracking();
     var saved = load();
-    if (saved) { if (saved.ads) enableAds(); }
-    else setTimeout(function () { if (!load()) { bar.hidden = false; syncBar(); } }, 5000); // aparece 5 s depois de abrir a página
+    // Quem aceitou na versão anterior mantém o Google Ads e vê o aviso de novo, por causa das novas ferramentas
+    function mustAsk() { var c = load(); return !c || (c.ads && c.v < VERSION); }
+    if (saved && saved.ads) { enableAds(); if (saved.v >= VERSION) enableAnalytics(); }
+    if (mustAsk()) setTimeout(function () { if (mustAsk()) { bar.hidden = false; syncBar(); } }, 5000); // aparece 5 s depois de abrir a página
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
