@@ -78,7 +78,7 @@
   async function sair(aviso = '') {
     const token = lerSessao()?.access;
     clearTimeout(relogio);
-    fator = null; lista = []; conversa = null; aberta = ''; geracao += 1;
+    fator = null; avisosAtivos = false; lista = []; conversa = null; aberta = ''; geracao += 1;
     rascunhos.clear();
     $('#itens').replaceChildren(); $('#mensagens').replaceChildren(); $('#dados').replaceChildren(); $('#texto').value = ''; $('#senha').value = '';
     $('#form-login .erro').textContent = aviso;
@@ -352,31 +352,80 @@
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); instalar = e; convidar(); });
   addEventListener('appinstalled', () => { instalar = null; convidar(); });
 
+  const podeAvisar = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const prazo = (promessa, ms, texto) => Promise.race([promessa, new Promise((_, nao) => setTimeout(() => nao(new Error(texto)), ms))]);
+  let avisosAtivos = false; // só vira true depois que o servidor guarda este aparelho
+
+  /** Cadastra este aparelho no servidor e devolve o endereço de entrega. */
   async function inscrever() {
-    const registro = await navigator.serviceWorker.ready;
+    await navigator.serviceWorker.register('/conversas/sw.js', { scope: '/conversas/' });
+    const registro = await prazo(navigator.serviceWorker.ready, 15000, 'O aplicativo não terminou de carregar. Feche, abra de novo e tente outra vez.');
     let i = await registro.pushManager.getSubscription();
     if (!i) {
       const { chave } = await comSessao('/functions/v1/conversas/chave', { corpo: {} });
       const bytes = Uint8Array.from(atob(chave.replace(/-/g, '+').replace(/_/g, '/')), (x) => x.charCodeAt(0));
-      i = await registro.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+      try { i = await prazo(registro.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes }), 30000, 'o navegador não respondeu'); }
+      catch (falha) { throw new Error(`O navegador não conseguiu ativar as notificações (${falha.message}).`); }
     }
     const { endpoint, keys } = i.toJSON();
     await banco('conversas_aparelho', { p_endpoint: endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth });
+    avisosAtivos = true;
+    return endpoint;
   }
-  const podeAvisar = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const LIBERAR = iphone ? 'Abra Ajustes, Notificações, Conversas e permita.'
+    : instalado() ? 'Segure o ícone do app na tela inicial, toque em Informações do app, depois em Notificações, e permita. Se o app não aparecer assim, abra o Chrome, Configurações, Configurações do site, Notificações, e libere marcadireta.com.br.'
+      : 'Toque no ícone ao lado do endereço do site, depois em Permissões, e permita as notificações.';
+  async function ativar() {
+    const resposta = await Notification.requestPermission();
+    if (resposta === 'granted') return inscrever();
+    throw new Error(resposta === 'denied' ? `As notificações estão bloqueadas. ${LIBERAR}` : 'A permissão não foi dada. Toque de novo e escolha Permitir.');
+  }
+
+  // Painel sempre disponível: mostra o estado real, o motivo de uma falha e permite testar
+  function mostrarAvisos(mensagem = '') {
+    const acao = $('#avisos-acao'), ajuda = $('#avisos-ajuda');
+    const estado = !podeAvisar() ? (iphone && !instalado() ? 'No iPhone, as notificações só funcionam pelo ícone instalado na tela inicial.' : 'Este navegador não oferece notificações.')
+      : Notification.permission === 'denied' ? `As notificações estão bloqueadas. ${LIBERAR}`
+        : avisosAtivos ? 'As notificações estão ativas neste aparelho.' : 'As notificações ainda não estão ativas neste aparelho.';
+    $('#avisos-estado').textContent = estado;
+    ajuda.textContent = mensagem === estado ? '' : mensagem;
+    ajuda.hidden = !ajuda.textContent;
+    acao.hidden = !podeAvisar() || Notification.permission === 'denied';
+    acao.textContent = avisosAtivos ? 'Enviar teste' : 'Ativar notificações';
+  }
+  $('#sino').addEventListener('click', () => {
+    const abrirPainel = $('#painel-avisos').hidden;
+    $('#painel-avisos').hidden = !abrirPainel;
+    $('#sino').setAttribute('aria-expanded', String(abrirPainel));
+    mostrarAvisos();
+    convidar();
+  });
+  $('#avisos-fechar').addEventListener('click', () => $('#sino').click());
+  $('#avisos-acao').addEventListener('click', async () => {
+    const acao = $('#avisos-acao'), testar = avisosAtivos;
+    acao.disabled = true;
+    let mensagem = '';
+    try {
+      const endereco = testar ? await inscrever() : await ativar();
+      await comSessao('/functions/v1/conversas/testar', { corpo: { endereco } });
+      mensagem = `Teste enviado. Se não aparecer em um minuto, confira se o celular não está em Não perturbe. ${LIBERAR}`;
+    } catch (falha) {
+      if (falha.status === 401 || falha.status === 403) { acao.disabled = false; return tratar(falha, $('#avisos-ajuda')); }
+      mensagem = falha.message;
+    }
+    acao.disabled = false;
+    mostrarAvisos(mensagem);
+  });
 
   function convidar() {
     const caixa = $('#convite'), botao = $('#aceitar');
     let texto = '', rotulo = '', acao = null;
-    if (sessionStorage.getItem(DISPENSADO)) { caixa.hidden = true; return; }
+    if (sessionStorage.getItem(DISPENSADO) || !$('#painel-avisos').hidden) { caixa.hidden = true; return; }
     if (!instalado() && instalar) {
       texto = 'Instale para abrir as conversas direto da tela inicial.'; rotulo = 'Instalar';
       acao = async () => { const e = instalar; instalar = null; await e.prompt(); await e.userChoice; };
     } else if (!instalado() && iphone) texto = 'Para instalar no iPhone, abra esta página no Safari, toque em Compartilhar e depois em "Adicionar à Tela de Início". As notificações só funcionam pelo ícone instalado.';
-    else if (podeAvisar() && Notification.permission === 'default') {
-      texto = 'Receba uma notificação quando alguém precisar de você.'; rotulo = 'Ativar notificações';
-      acao = async () => { if ((await Notification.requestPermission()) === 'granted') await inscrever(); };
-    } else if (podeAvisar() && Notification.permission === 'denied' && instalado()) texto = 'As notificações estão bloqueadas. Libere nas configurações do celular, em Conversas.';
+    else if (podeAvisar() && !avisosAtivos) { texto = 'Receba uma notificação quando alguém precisar de você.'; rotulo = 'Ver notificações'; acao = async () => $('#sino').click(); }
     caixa.hidden = !texto;
     caixa.querySelector('p').textContent = texto;
     botao.hidden = !acao;
@@ -403,9 +452,9 @@
     mostrar('app');
     const id = doEndereco();
     if (id) trocar(id); else atualizar();
-    convidar();
     // Renova a inscrição a cada abertura: o navegador pode trocar o endereço de entrega
-    if (!DEMO && podeAvisar() && Notification.permission === 'granted') inscrever().catch(() => null);
+    if (!DEMO && podeAvisar() && Notification.permission === 'granted') inscrever().catch(() => null).finally(() => { mostrarAvisos(); convidar(); });
+    else convidar();
   }
   if (nivel() === 'aal2') abrirApp();
   else { guardar(null); mostrar('login'); }
