@@ -1,5 +1,5 @@
 // Guarda só a "casca" do aplicativo. As conversas nunca ficam salvas no aparelho.
-const CASCA = 'conversas-3';
+const CASCA = 'conversas-4';
 const ARQUIVOS = ['/conversas/', '/conversas/conversas.js', '/assets/logo_dark.png', '/assets/mark.svg'];
 
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CASCA).then((c) => c.addAll(ARQUIVOS))); });
