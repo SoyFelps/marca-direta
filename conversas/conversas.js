@@ -80,7 +80,7 @@
     clearTimeout(relogio);
     fator = null; avisosAtivos = false; lista = []; conversa = null; aberta = ''; geracao += 1;
     rascunhos.clear();
-    $('#itens').replaceChildren(); $('#mensagens').replaceChildren(); $('#dados').replaceChildren(); $('#compromissos').replaceChildren(); $('#atalhos').replaceChildren(); $('#app').classList.remove('na-agenda', 'aberta'); agenda = null; $('#texto').value = ''; $('#senha').value = '';
+    $('#itens').replaceChildren(); $('#mensagens').replaceChildren(); $('#dados').replaceChildren(); $('#compromissos').replaceChildren(); $('#atalhos').replaceChildren(); $('#conectados').replaceChildren(); $('#app').classList.remove('na-agenda', 'nos-aparelhos', 'aberta'); agenda = null; vistoEm = 0; endereco = null; $('#texto').value = ''; $('#senha').value = '';
     $('#form-login .erro').textContent = aviso;
     navigator.clearAppBadge?.().catch(() => null);
     guardar(null);
@@ -160,7 +160,8 @@
   async function atualizar() {
     clearTimeout(relogio);
     if ($('#app').hidden) return;
-    const minha = ++geracao, id = aberta === 'agenda' ? '' : aberta;
+    const minha = ++geracao, id = aberta in TELAS ? '' : aberta;
+    if (Date.now() - vistoEm > 600000) presenca().catch(() => null);
     try {
       const [l, c] = await Promise.all([banco('conversas_lista'), id ? banco('conversas_ler', { p_id: id, p_quantas: quantas }) : null]);
       if (minha !== geracao) return;
@@ -175,7 +176,7 @@
     }
     if (minha === geracao && !document.hidden && !$('#app').hidden) relogio = setTimeout(atualizar, aberta ? 4000 : 8000);
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) return clearTimeout(relogio); atualizar(); if (aberta === 'agenda' && !$('#app').hidden) lerAgenda(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return clearTimeout(relogio); atualizar(); if (!$('#app').hidden) TELAS[aberta]?.ler(); });
   addEventListener('online', atualizar);
 
   function listar() {
@@ -202,14 +203,16 @@
   }
   $('#busca').addEventListener('input', listar);
 
+  // Telas que ocupam o lugar da conversa
+  const TELAS = { agenda: { classe: 'na-agenda', ler: () => lerAgenda() }, aparelhos: { classe: 'nos-aparelhos', ler: () => lerAparelhos() } };
+
   // ---------- Conversa ----------
   function trocar(id) {
     if (aberta === id) return;
-    if (aberta && aberta !== 'agenda') rascunhos.set(aberta, $('#texto').value);
+    if (aberta && !(aberta in TELAS)) rascunhos.set(aberta, $('#texto').value);
     aberta = id; conversa = null; quantas = 80; desenhado = ''; colado = true;
-    const naAgenda = id === 'agenda';
-    $('#app').classList.toggle('na-agenda', naAgenda);
-    if (naAgenda) { listar(); atualizar(); lerAgenda(); return; }
+    for (const [nome, tela] of Object.entries(TELAS)) $('#app').classList.toggle(tela.classe, nome === id);
+    if (id in TELAS) { listar(); atualizar(); TELAS[id].ler(); return; }
     $('#app').classList.toggle('aberta', Boolean(id));
     $('#nenhuma').hidden = Boolean(id);
     $('#nenhuma').textContent = 'Escolha uma conversa.';
@@ -229,7 +232,7 @@
     atualizar();
   }
   // O endereço guarda a conversa aberta, então o botão voltar do celular volta para a lista
-  const doEndereco = () => (/^#([0-9a-f-]{36}|agenda)$/.test(location.hash) ? location.hash.slice(1) : '');
+  const doEndereco = () => (/^#([0-9a-f-]{36}|agenda|aparelhos)$/.test(location.hash) ? location.hash.slice(1) : '');
   const abrir = (id) => { if (id === aberta) return; if (aberta) history.replaceState(history.state, '', `#${id}`); else history.pushState({ daLista: true }, '', `#${id}`); trocar(id); };
   const fechar = () => { if (history.state?.daLista) history.back(); else { history.replaceState(null, '', location.pathname + location.search); trocar(''); } };
   addEventListener('popstate', () => { if (!$('#app').hidden) trocar(doEndereco()); });
@@ -436,6 +439,75 @@
     $('#agenda .rolar').scrollTop = 0;
   });
 
+  // ---------- Aparelhos ----------
+  const APARELHO = 'md_conversas_aparelho';
+  let vistoEm = 0, endereco = null, tipo = ''; // endereco: das notificações deste aparelho
+  const meuNumero = () => { let id = localStorage.getItem(APARELHO); if (!id) localStorage.setItem(APARELHO, id = crypto.randomUUID()); return id; };
+  /** Exemplo: "Celular Android · Chrome · SM-S918B". O modelo só vem quando o navegador informa. */
+  async function descrever() {
+    const ua = navigator.userAgent, d = navigator.userAgentData, extra = await d?.getHighEntropyValues?.(['model', 'platformVersion']).catch(() => null);
+    const marcas = (d?.brands || []).map((b) => b.brand).join();
+    const navegador = [[/Edg/, 'Edge'], [/OPR|Opera/, 'Opera'], [/Samsung/, 'Samsung Internet'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']].find(([r]) => r.test(marcas + ua))?.[1];
+    const sistema = /iphone/i.test(ua) ? 'iPhone' : iphone ? 'iPad' : /Android/.test(ua) ? (/Mobile/.test(ua) ? 'Celular Android' : 'Tablet Android')
+      : /Windows/.test(ua) ? `Computador Windows${parseInt(extra?.platformVersion, 10) >= 13 ? ' 11' : ''}` : /Macintosh/.test(ua) ? 'Mac' : 'Computador';
+    return [sistema, navegador, extra?.model].filter(Boolean).join(' · ');
+  }
+  /** Diz ao servidor que este aparelho está em uso. */
+  async function presenca() {
+    vistoEm = Date.now();
+    try { await banco('conversas_presenca', { p_aparelho: meuNumero(), p_tipo: tipo ||= await descrever(), p_endpoint: endereco }); }
+    catch (falha) { vistoEm = 0; throw falha; }
+  }
+  const quando = (iso) => `${nomeDoDia(iso).replace(/^[HO]/, (l) => l.toLowerCase())} às ${hora(iso)}`;
+
+  let editando = false;
+  async function lerAparelhos() {
+    if (editando) return;
+    try {
+      await presenca();
+      const aparelhos = await banco('conversas_sessoes_lista');
+      $('#erro-aparelhos').textContent = '';
+      if (!editando) desenharAparelhos(aparelhos);
+    } catch (falha) {
+      await tratar(falha, $('#erro-aparelhos'));
+      if (!$('#conectados').children.length) $('#sem-aparelhos').textContent = 'A lista não foi carregada.';
+    }
+  }
+  async function mudarAparelho(botao, nome, corpo, feito) {
+    botao.disabled = true;
+    try { await banco(nome, corpo); editando = false; await lerAparelhos(); $('#sem-aparelhos').textContent = feito; }
+    catch (falha) { await tratar(falha, $('#erro-aparelhos')); }
+    botao.disabled = false;
+  }
+  function desenharAparelhos(aparelhos) {
+    $('#sem-aparelhos').textContent = aparelhos.length === 1 ? 'Só este aparelho está conectado.' : `${aparelhos.length} aparelhos conectados.`;
+    $('#conectados').replaceChildren(...aparelhos.map((a) => {
+      const [sistema, ...resto] = a.tipo.split(' · '), titulo = a.nome || sistema || 'Aparelho';
+      const li = el('li'), botao = (textContent, acao) => { const b = el('button', { type: 'button', className: 'ghost', textContent }); b.setAttribute('aria-label', `${textContent}: ${titulo}`); b.addEventListener('click', () => acao(b)); return b; };
+      li.append(
+        el('div', {}, el('strong', { textContent: titulo }), el('span', { textContent: (a.nome ? [sistema, ...resto] : resto).join(', ') }),
+          el('span', { textContent: a.este ? 'Este aparelho, em uso agora' : `Último uso: ${quando(a.visto)}` }),
+          el('span', { textContent: `Entrou ${quando(a.entrou)}. Notificações ${a.avisos ? 'ativas' : 'desativadas'}.` })),
+        el('div', { className: 'acoes' }, botao('Renomear', () => renomear(li, a, titulo)), a.este ? null : botao('Desconectar', (b) => {
+          if (confirm(`Desconectar "${titulo}"? Para usar o aplicativo nele de novo, será preciso a senha e o código.`)) mudarAparelho(b, 'conversas_sessao_encerrar', { p_aparelho: a.id }, `"${titulo}" foi desconectado.`);
+        })));
+      return li;
+    }));
+  }
+  function renomear(li, a, titulo) {
+    editando = true;
+    $('#conectados').querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    const campo = el('input', { value: a.nome, maxLength: 40, placeholder: 'Ex.: Meu celular' }), salvar = el('button', { className: 'btn', textContent: 'Salvar' }), cancelar = el('button', { type: 'button', className: 'ghost', textContent: 'Cancelar' });
+    campo.setAttribute('aria-label', `Nome de ${titulo}`);
+    const form = el('form', {}, campo, salvar, cancelar);
+    form.addEventListener('submit', (evento) => { evento.preventDefault(); mudarAparelho(salvar, 'conversas_sessao_nomear', { p_aparelho: a.id, p_nome: campo.value.trim() }, 'Nome salvo.'); });
+    cancelar.addEventListener('click', () => { editando = false; lerAparelhos(); });
+    li.replaceChildren(form);
+    campo.focus();
+  }
+  $('#abrir-aparelhos').addEventListener('click', () => abrir('aparelhos'));
+  $('#fechar-aparelhos').addEventListener('click', fechar);
+
   // ---------- Instalação e notificações ----------
   const DISPENSADO = 'md_conversas_convite';
   const instalado = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -462,6 +534,8 @@
     const { endpoint, keys } = i.toJSON();
     await banco('conversas_aparelho', { p_endpoint: endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth });
     avisosAtivos = true;
+    endereco = endpoint;
+    presenca().catch(() => null);
     return endpoint;
   }
   const LIBERAR = iphone ? 'Abra Ajustes, Notificações, Conversas e permita.'
