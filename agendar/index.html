@@ -17,6 +17,7 @@
   <p class="erro" id="erro" role="alert" hidden></p>
   <div class="card" id="ok" hidden><h2>Reunião marcada</h2><strong id="quando"></strong><p id="aviso"></p><a id="meet" target="_blank" rel="noopener"></a><button id="trocar">Trocar horário</button></div>
   <div id="escolha" hidden style="display:grid;gap:20px"><div id="dias" role="group" aria-label="Dia"></div><div id="bloco" hidden><h2 id="dia"></h2><p>Horário de Brasília</p><div id="horas" role="group" aria-label="Horário"></div></div><button class="p" id="confirmar" disabled>Escolha um horário</button></div>
+  <p style="font-size:.87rem">Ao marcar, valem nossos <a href="/termos-de-uso/" target="_blank" rel="noopener">termos de uso</a> e a <a href="/privacidade/" target="_blank" rel="noopener">política de privacidade</a>.</p>
 </main>
 <script>
   const $ = (s) => document.querySelector(s), token = new URLSearchParams(location.search).get('c'); let dados, data = '', hora = '';
