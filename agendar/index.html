@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>Escolha o horário | Marca Direta</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{ --ink:#0E2B28; --soft:#3E5E5A; --teal:#1B7A7A; --line:rgba(14,43,40,.18); color-scheme:light; }
+  *{ box-sizing:border-box; } [hidden]{ display:none!important; }
+  body{ margin:0; background:#F5F8F5; color:var(--ink); font:16px/1.5 Inter,system-ui,sans-serif; } main{ max-width:560px; margin:auto; padding:28px 18px 60px; display:grid; gap:20px; }
+  .marca{ font:700 1.05rem 'Space Grotesk',sans-serif; color:var(--teal); } h1,h2{ font-family:'Space Grotesk',sans-serif; margin:0; line-height:1.25; } h1{ font-size:1.6rem; } h2{ font-size:1.05rem; } p{ margin:0; color:var(--soft); }
+  button{ font:inherit; font-weight:600; color:var(--ink); background:#fff; border:1px solid var(--line); border-radius:12px; cursor:pointer; min-height:46px; padding:8px 12px; } button[aria-pressed=true]{ background:var(--ink); color:#fff; border-color:var(--ink); } button:disabled{ opacity:.5; }
+  :focus-visible{ outline:2px solid var(--teal); outline-offset:2px; }
+  #dias{ display:grid; grid-template-columns:repeat(auto-fill,minmax(98px,1fr)); gap:8px; } #dias small{ display:block; font-weight:400; } #horas{ display:grid; grid-template-columns:repeat(auto-fill,minmax(84px,1fr)); gap:8px; margin-top:8px; }
+  .p{ background:var(--teal); color:#fff; border:0; width:100%; min-height:52px; } .card{ background:#fff; border:1px solid var(--line); border-radius:16px; padding:20px; display:grid; gap:12px; } .card strong{ font-size:1.15rem; } a{ color:var(--teal); font-weight:600; overflow-wrap:anywhere; } .erro{ color:#A83232; font-weight:500; }
+</style></head><body><main>
+  <div class="marca">Marca Direta</div>
+  <div><h1 id="titulo">Escolha o melhor horário</h1><p id="sub">Reunião online de 20 minutos, por Google Meet, para explicar o registro da sua marca.</p></div>
+  <p class="erro" id="erro" role="alert" hidden></p>
+  <div class="card" id="ok" hidden><h2>Reunião marcada</h2><strong id="quando"></strong><p id="aviso"></p><a id="meet" target="_blank" rel="noopener"></a><button id="trocar">Trocar horário</button></div>
+  <div id="escolha" hidden style="display:grid;gap:20px"><div id="dias" role="group" aria-label="Dia"></div><div id="bloco" hidden><h2 id="dia"></h2><p>Horário de Brasília</p><div id="horas" role="group" aria-label="Horário"></div></div><button class="p" id="confirmar" disabled>Escolha um horário</button></div>
+</main>
+<script>
+  const $ = (s) => document.querySelector(s), token = new URLSearchParams(location.search).get('c'); let dados, data = '', hora = '';
+  const botao = (texto, menor, marcado, acao) => { const b = document.createElement('button'); b.type = 'button'; b.append(texto); if (menor) b.append(Object.assign(document.createElement('small'), { textContent:menor })); b.setAttribute('aria-pressed', marcado); b.onclick = acao; return b; };
+  async function api(rota, corpo) { const r = await fetch('https://xsnubphqakjyhoaeoufc.supabase.co/functions/v1/agente/' + rota, { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ token, ...corpo }) }); const d = await r.json().catch(() => ({ erro:'Não foi possível concluir. Tente de novo em instantes.' })); if (!r.ok) throw Object.assign(new Error(d.erro), { status:r.status }); return d; }
+  const erro = (t = '') => { $('#erro').textContent = t; $('#erro').hidden = !t; };
+  function escolher() {
+    $('#ok').hidden = true; $('#escolha').hidden = false; $('#titulo').textContent = 'Escolha o melhor horário';
+    const d = dados.dias.find((x) => x.data === data);
+    $('#dias').replaceChildren(...dados.dias.map((x) => { const [semana, dm] = x.dia.split(', '); return botao(dm, semana.replace('-feira', ''), x.data === data, () => { data = x.data; hora = ''; escolher(); }); }));
+    $('#bloco').hidden = !d; if (d) { $('#dia').textContent = d.dia; $('#horas').replaceChildren(...d.horarios.map((h) => botao(h, '', h === hora, () => { hora = h; escolher(); }))); }
+    $('#confirmar').disabled = !hora; $('#confirmar').textContent = hora ? `Confirmar ${d.dia}, às ${hora}` : 'Escolha um horário';
+    if (!dados.dias.length) erro('Não há horários abertos agora. Fale com a gente pelo WhatsApp.');
+  }
+  function mostrar(d) {
+    dados = d; if (!d.reuniao) return escolher();
+    $('#escolha').hidden = true; $('#ok').hidden = false; $('#titulo').textContent = 'Tudo certo!'; $('#quando').textContent = `${d.reuniao.dia}, às ${d.reuniao.hora}`; $('#aviso').textContent = d.reuniao.meet ? 'O link também está na conversa do WhatsApp.' : 'O link do Google Meet chega pela conversa do WhatsApp antes da reunião.'; $('#meet').hidden = !d.reuniao.meet; if (d.reuniao.meet) $('#meet').textContent = $('#meet').href = d.reuniao.meet;
+  }
+  $('#trocar').onclick = () => { data = hora = ''; escolher(); };
+  $('#confirmar').onclick = async () => { erro(); $('#confirmar').disabled = true; try { mostrar(await api('agendar', { data, hora })); } catch (e) { erro(e.message); if (e.status === 409) { dados = await api('horarios'); hora = ''; escolher(); } else $('#confirmar').disabled = false; } };
+  api('horarios').then((d) => { $('#sub').textContent = `Reunião online de 20 minutos, por Google Meet, para explicar o registro da marca ${d.marca}.`; mostrar(d); }).catch((e) => erro(e.status ? e.message : 'Sem conexão. Recarregue a página e tente de novo.'));
+</script></body></html>
