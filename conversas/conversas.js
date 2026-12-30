@@ -80,7 +80,7 @@
     clearTimeout(relogio);
     fator = null; avisosAtivos = false; lista = []; conversa = null; aberta = ''; geracao += 1;
     rascunhos.clear();
-    $('#itens').replaceChildren(); $('#mensagens').replaceChildren(); $('#dados').replaceChildren(); $('#texto').value = ''; $('#senha').value = '';
+    $('#itens').replaceChildren(); $('#mensagens').replaceChildren(); $('#dados').replaceChildren(); $('#compromissos').replaceChildren(); $('#atalhos').replaceChildren(); $('#app').classList.remove('na-agenda', 'aberta'); agenda = null; $('#texto').value = ''; $('#senha').value = '';
     $('#form-login .erro').textContent = aviso;
     navigator.clearAppBadge?.().catch(() => null);
     guardar(null);
@@ -160,7 +160,7 @@
   async function atualizar() {
     clearTimeout(relogio);
     if ($('#app').hidden) return;
-    const minha = ++geracao, id = aberta;
+    const minha = ++geracao, id = aberta === 'agenda' ? '' : aberta;
     try {
       const [l, c] = await Promise.all([banco('conversas_lista'), id ? banco('conversas_ler', { p_id: id, p_quantas: quantas }) : null]);
       if (minha !== geracao) return;
@@ -175,7 +175,7 @@
     }
     if (minha === geracao && !document.hidden && !$('#app').hidden) relogio = setTimeout(atualizar, aberta ? 4000 : 8000);
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizar(); else clearTimeout(relogio); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return clearTimeout(relogio); atualizar(); if (aberta === 'agenda' && !$('#app').hidden) lerAgenda(); });
   addEventListener('online', atualizar);
 
   function listar() {
@@ -205,8 +205,11 @@
   // ---------- Conversa ----------
   function trocar(id) {
     if (aberta === id) return;
-    if (aberta) rascunhos.set(aberta, $('#texto').value);
+    if (aberta && aberta !== 'agenda') rascunhos.set(aberta, $('#texto').value);
     aberta = id; conversa = null; quantas = 80; desenhado = ''; colado = true;
+    const naAgenda = id === 'agenda';
+    $('#app').classList.toggle('na-agenda', naAgenda);
+    if (naAgenda) { listar(); atualizar(); lerAgenda(); return; }
     $('#app').classList.toggle('aberta', Boolean(id));
     $('#nenhuma').hidden = Boolean(id);
     $('#nenhuma').textContent = 'Escolha uma conversa.';
@@ -226,7 +229,7 @@
     atualizar();
   }
   // O endereço guarda a conversa aberta, então o botão voltar do celular volta para a lista
-  const doEndereco = () => (/^#[0-9a-f-]{36}$/.test(location.hash) ? location.hash.slice(1) : '');
+  const doEndereco = () => (/^#([0-9a-f-]{36}|agenda)$/.test(location.hash) ? location.hash.slice(1) : '');
   const abrir = (id) => { if (id === aberta) return; if (aberta) history.replaceState(history.state, '', `#${id}`); else history.pushState({ daLista: true }, '', `#${id}`); trocar(id); };
   const fechar = () => { if (history.state?.daLista) history.back(); else { history.replaceState(null, '', location.pathname + location.search); trocar(''); } };
   addEventListener('popstate', () => { if (!$('#app').hidden) trocar(doEndereco()); });
@@ -342,6 +345,95 @@
     enviando = null;
     if (conversa) { falas(); escrita(); }
     if (falha) (aberta === id ? $('#erro-envio') : $('#erro-lista')).textContent = falha.message;
+  });
+
+  // ---------- Agenda ----------
+  let agenda = null, pedido = 0, tentativa = null; // tentativa: repetir o mesmo bloqueio não cria outro
+  const em = (data, h) => Date.parse(`${data}T${h}:00-03:00`);
+  const somar = (data, n) => dia(em(data, '12:00') + n * DIA_MS);
+  const dataCurta = (ms) => new Date(ms).toLocaleDateString('pt-BR', { ...FUSO, weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '');
+  const periodo = (de, ate) => {
+    const inteiro = hora(de) === '00:00' && hora(ate) === '00:00', ultimo = inteiro ? ate - 1 : ate, mesmo = dia(de) === dia(ultimo);
+    if (inteiro) return mesmo ? `${dataCurta(de)}, dia inteiro` : `${dataCurta(de)} a ${dataCurta(ultimo)}, dias inteiros`;
+    return mesmo ? `${dataCurta(de)}, das ${hora(de)} às ${hora(ate)}` : `${dataCurta(de)} às ${hora(de)} até ${dataCurta(ate)} às ${hora(ate)}`;
+  };
+  const avisarAgenda = (texto = '', atencao = false) => { const p = $('#aviso-agenda'); p.textContent = texto; p.hidden = !texto; p.className = atencao ? 'atencao' : ''; };
+
+  /** Lê ou muda a agenda. Devolve true se deu certo; a resposta sempre traz a agenda inteira. */
+  async function pedirAgenda(rota, corpo = {}) {
+    const meu = ++pedido;
+    $('#erro-agenda').textContent = '';
+    try {
+      const nova = await comSessao(`/functions/v1/conversas/${rota}`, { corpo });
+      if (meu === pedido) { agenda = nova; desenharAgenda(); }
+      return true;
+    } catch (falha) {
+      if (falha.status === 401 || falha.status === 403) { await tratar(falha); return false; }
+      if (meu === pedido) { $('#erro-agenda').textContent = falha.message; if (!agenda) $('#sem-compromissos').textContent = 'A agenda não foi carregada.'; }
+      return false;
+    }
+  }
+  const lerAgenda = () => { desenharAtalhos(); return mudando ? null : pedirAgenda('agenda'); };
+
+  let mudando = false;
+  async function mudarAgenda(acao) {
+    if (mudando) return;
+    mudando = true;
+    $('#agenda').querySelectorAll('.rolar button').forEach((b) => { b.disabled = true; });
+    avisarAgenda('Salvando.');
+    try { await acao(); } finally { mudando = false; $('#periodo .btn').disabled = false; if (agenda) desenharAgenda(); else desenharAtalhos(); }
+  }
+  const bloquear = (de, ate) => mudarAgenda(async () => {
+    if (tentativa?.de !== de || tentativa?.ate !== ate) tentativa = { de, ate, id: crypto.randomUUID() };
+    if (!(await pedirAgenda('bloquear', { id: tentativa.id, inicio: new Date(de).toISOString(), fim: new Date(ate).toISOString() }))) return avisarAgenda();
+    tentativa = null;
+    const dentro = (agenda?.reunioes || []).filter((r) => r.inicio < ate && r.inicio + 20 * 60000 > de);
+    avisarAgenda(`Bloqueado: ${periodo(de, ate)}.${dentro.length ? ` Atenção: ${dentro.length === 1 ? 'esta reunião continua marcada' : 'estas reuniões continuam marcadas'}: ${dentro.map((r) => `${r.nome}, ${dataCurta(r.inicio)} às ${hora(r.inicio)}`).join('; ')}.` : ''}`, dentro.length > 0);
+  });
+  const liberar = (e) => mudarAgenda(async () => {
+    const certo = await pedirAgenda('liberar', { id: e.id });
+    avisarAgenda(certo ? `Liberado: ${periodo(e.inicio, e.fim)}.` : '');
+  });
+
+  function desenharAtalhos() {
+    const hoje = dia(Date.now());
+    $('#atalhos').replaceChildren(...[['Hoje', hoje], ['Amanhã', somar(hoje, 1)]].map(([nome, data]) => {
+      const folga = [0, 6].includes(new Date(`${data}T12:00:00Z`).getUTCDay());
+      const opcoes = [['Manhã', '9h às 12h', em(data, '09:00'), em(data, '12:00')], ['Tarde', '14h às 18h', em(data, '14:00'), em(data, '18:00')], ['Dia todo', '', em(data, '00:00'), em(somar(data, 1), '00:00')]];
+      return el('div', {}, el('p', {}, nome, el('small', { textContent: ` ${dataCurta(em(data, '12:00'))}${folga ? '. O agente não marca em fins de semana.' : ''}` })),
+        el('div', {}, ...opcoes.map(([rotulo, detalhe, de, ate]) => {
+          const fechado = agenda?.eventos.some((e) => e.inicio <= de && e.fim >= ate), passou = ate <= Date.now();
+          const b = el('button', { type: 'button', className: 'ghost', disabled: mudando || !agenda || fechado || passou }, rotulo, el('small', { textContent: fechado ? 'Bloqueado' : passou ? 'Já passou' : detalhe || 'manhã e tarde' }));
+          b.setAttribute('aria-label', `Bloquear ${nome.toLowerCase()}, ${rotulo.toLowerCase()}${fechado ? ' (já bloqueado)' : ''}`);
+          b.addEventListener('click', () => bloquear(de, ate));
+          return b;
+        })));
+    }));
+  }
+  function desenharAgenda() {
+    desenharAtalhos();
+    const itens = [...agenda.reunioes.map((r) => ({ ...r, fim: r.inicio + 20 * 60000, reuniao: true })), ...agenda.eventos].filter((x) => x.fim > Date.now()).sort((a, b) => a.inicio - b.inicio);
+    $('#sem-compromissos').textContent = itens.length ? 'Inclui o que você cria na agenda "Reuniões Marca Direta" do Google.' : 'Nada marcado nem bloqueado.';
+    $('#compromissos').replaceChildren(...itens.map((x) => {
+      const titulo = x.reuniao ? `Reunião com ${x.nome}${x.marca ? ` (${x.marca})` : ''}` : x.titulo || 'Compromisso sem título';
+      const b = x.fixo ? null : el('button', { type: 'button', className: 'ghost', textContent: x.reuniao ? 'Conversa' : 'Liberar', disabled: mudando });
+      b?.setAttribute('aria-label', x.reuniao ? `Abrir a conversa com ${x.nome}` : `Liberar ${titulo}, ${periodo(x.inicio, x.fim)}`);
+      // Compromisso criado no Google sai de lá também, então pede confirmação
+      b?.addEventListener('click', () => { if (x.reuniao) abrir(x.conversa); else if (x.titulo === 'Bloqueado' || confirm(`Apagar "${titulo}" da agenda do Google?`)) liberar(x); });
+      return el('li', {}, el('div', {}, el('strong', { textContent: titulo }), el('span', { textContent: periodo(x.inicio, x.fim) })), b);
+    }));
+  }
+  $('#abrir-agenda').addEventListener('click', () => { avisarAgenda(); abrir('agenda'); });
+  $('#fechar-agenda').addEventListener('click', fechar);
+  $('#inteiro').addEventListener('change', () => { $('#de-hora').hidden = $('#ate-hora').hidden = $('#inteiro').checked; });
+  $('#periodo').addEventListener('toggle', () => { const hoje = dia(Date.now()); for (const c of ['#de-dia', '#ate-dia']) { $(c).min = hoje; $(c).value ||= hoje; } });
+  $('#de-dia').addEventListener('change', () => { if ($('#ate-dia').value < $('#de-dia').value) $('#ate-dia').value = $('#de-dia').value; });
+  $('#periodo form').addEventListener('submit', async (evento) => {
+    evento.preventDefault();
+    const inteiro = $('#inteiro').checked, de = em($('#de-dia').value, inteiro ? '00:00' : $('#de-hora').value), ate = inteiro ? em(somar($('#ate-dia').value, 1), '00:00') : em($('#ate-dia').value, $('#ate-hora').value);
+    if (!(ate > de)) { avisarAgenda(); $('#erro-agenda').textContent = 'O fim precisa ser depois do começo.'; }
+    else { await bloquear(de, ate); if (!$('#erro-agenda').textContent) $('#periodo').open = false; }
+    $('#agenda .rolar').scrollTop = 0;
   });
 
   // ---------- Instalação e notificações ----------
